@@ -1,0 +1,13 @@
+Needed next to the existing visibilitychange / catchUp code in the combat page (live fights only, same condition as catchUp).
+While hidden, send a seek about once a second. catchUp() skips anything under 2.5 s, so use a lower limit here.
+
+let hiddenTimer = 0;
+document.addEventListener("visibilitychange", () => {
+  clearInterval(hiddenTimer);
+  if (!document.hidden) return;
+  hiddenTimer = setInterval(() => {
+    const now = liveFightTime();              // the value you already pass to catchUp()
+    if (now - lastScoreTime >= 1) post({ type: "seek", id: fightId, time: now });
+  }, 1000);
+});
+// also clear hiddenTimer when the fight ends or the page is left

@@ -1,0 +1,124 @@
+--- a/combat-unity/bridge.js
++++ b/combat-unity/bridge.js
+@@ -85,6 +85,35 @@
+     scheduleRefresh(300);
+   }
+ 
++  // ---- Keep a live fight up to date while the tab is hidden ----
++  // The browser stops requestAnimationFrame there. The game page sends a "seek" about once a second, and a few Unity
++  // frames are run by hand (MessageChannel, not throttled like timers), so nothing is left to replay on return.
++  var pumpLeft = 0;
++  var pumpPort = null;
++  function pumpHidden() {
++    if (mobile || !nativeCaf || typeof MessageChannel !== "function") return;
++    if (!pumpPort) {
++      var channel = new MessageChannel();
++      channel.port1.onmessage = pumpOnce;
++      pumpPort = channel.port2;
++    }
++    var idle = pumpLeft === 0;
++    pumpLeft = 4;
++    if (idle) pumpPort.postMessage(0);
++  }
++  function pumpOnce() {
++    if (!document.hidden || suspended || pumpLeft <= 0) { pumpLeft = 0; return; }
++    pumpLeft--;
++    var due = [];
++    for (var key in activeRaf) {
++      nativeCaf(activeRaf[key].nativeId);
++      due.push(activeRaf[key].cb);
++      delete activeRaf[key];
++    }
++    due.forEach(function (cb) { cb(performance.now()); });
++    if (pumpLeft > 0) pumpPort.postMessage(0);
++  }
++
+   var parentWin = window.parent !== window ? window.parent : null;
+   var canvas = document.getElementById("unity-canvas");
+   var memoryRetry = new URLSearchParams(location.search).has("ptsmemretry");
+@@ -429,6 +458,7 @@
+   var shown = -1;
+ 
+   function send(message) {
++    if (coverTarget && (/^(ended|error)$/.test(message.type) || (message.type === "score" && message.time >= Math.floor(coverTarget) - 0.05))) setTimeout(hideCover, 40);
+     message.pts = BRIDGE;
+     if (parentWin) parentWin.postMessage(message, location.origin);
+     else console.log("[" + BRIDGE + "]", message);
+@@ -1017,6 +1047,7 @@
+   // lecteur, qui s'efface en 0,3 s à la fin du combat (Labo3DRoot.cs, OverFade).
+   var stillAt = 0;
+   function afterFrame() {
++    if (coverSeek) runCoveredSeek();
+     if (!stillAt || performance.now() < stillAt) return;
+     stillAt = 0;
+     // dernière image : le moteur s'arrête là, et rend ses données avant que l'image de fin ne prenne à son tour de la mémoire
+@@ -1211,6 +1242,47 @@
+     }
+   }
+ 
++  // ---- Cover the fast forward after a hidden tab ----
++  // The last frame stays on screen, dimmed, while Unity replays the missed seconds, then fades to the live fight.
++  // The copy has to be taken right after a frame (the WebGL buffer is empty later), so the seek waits for one frame.
++  var COVER_MAX = 12000;
++  var cover = null, coverLabel = null, coverTarget = 0, coverTimer = 0, coverSeek = null, coverSeekTimer = 0;
++  function showCover(target) {
++    if (!cover) {
++      cover = document.createElement("div");
++      cover.style.cssText = "position:fixed;inset:0;z-index:5;opacity:0;pointer-events:none;background:#0b0f14;transition:opacity .3s";
++      var shot = document.createElement("canvas");
++      shot.style.cssText = "width:100%;height:100%;display:block;filter:brightness(.55) saturate(.7)";
++      coverLabel = document.createElement("div");
++      coverLabel.style.cssText = "position:absolute;left:0;right:0;top:46%;text-align:center;color:#fff;font:600 22px/1.3 sans-serif;text-shadow:0 1px 4px #000";
++      cover.append(shot, coverLabel);
++      document.body.append(cover);
++    }
++    var pic = cover.firstChild;
++    pic.width = canvas.width; pic.height = canvas.height;
++    try { pic.getContext("2d").drawImage(canvas, 0, 0); } catch (e) { /* plain dark cover */ }
++    var s = Math.max(0, Math.floor(target));
++    coverLabel.textContent = Math.floor(s / 60) + ":" + ("0" + (s % 60)).slice(-2);
++    coverTarget = target;
++    cover.style.transition = "none"; cover.style.opacity = "1";
++    clearTimeout(coverTimer);
++    coverTimer = setTimeout(hideCover, COVER_MAX);
++  }
++  function hideCover() {
++    clearTimeout(coverTimer);
++    coverTarget = 0;
++    if (cover) { cover.style.transition = "opacity .15s"; cover.style.opacity = "0"; }
++  }
++  function runCoveredSeek() {
++    var message = coverSeek;
++    if (!message) return;
++    coverSeek = null;
++    clearTimeout(coverSeekTimer);
++    showCover(message.time);
++    message.covered = true;
++    toUnity(message);
++  }
++
+   var playBufSeq = 0;
+ 
+   function inflatePtfrIfDeflated(bytes) {
+@@ -1292,6 +1364,13 @@
+   }
+ 
+   function toUnity(message) {
++    if (message.type === "seek" && !message.covered && !document.hidden) {
++      coverSeek = message;
++      clearTimeout(coverSeekTimer);
++      coverSeekTimer = setTimeout(runCoveredSeek, 100);
++      return;
++    }
++    if (/^(play|playBuffer|stop|idle)$/.test(message.type)) { coverSeek = null; hideCover(); }
+     try {
+       if (message.type === "play" || message.type === "playBuffer") {
+         playBufSeq++;
+@@ -1330,6 +1409,7 @@
+         instance.Module.resumeMainLoop();
+       }
+       instance.SendMessage("PtsCombatBridge", "Receive", JSON.stringify(message));
++      if (message.type === "seek" && document.hidden) pumpHidden();
+       if (message.type === "prewarmTeam" && resting) loop(false);
+     } catch (err) {
+       send({ type: "error", id: message.id, message: "SendMessage : " + err, fatal: false });
