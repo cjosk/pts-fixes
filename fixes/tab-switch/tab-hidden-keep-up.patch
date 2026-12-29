@@ -17,7 +17,7 @@
 +      pumpPort = channel.port2;
 +    }
 +    var idle = pumpLeft === 0;
-+    pumpLeft = 4;
++    pumpLeft = 2;
 +    if (idle) pumpPort.postMessage(0);
 +  }
 +  function pumpOnce() {

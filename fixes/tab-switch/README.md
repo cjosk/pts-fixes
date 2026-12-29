@@ -11,7 +11,7 @@ When you leave the tab during a live fight and come back, everything you missed 
 The fight keeps moving in small steps while the tab is hidden, so there is nothing left to replay.
 
 - The combat page sends a `seek` about once a second while the tab is hidden.
-- `bridge.js` runs a few Unity frames by hand on each one, because the browser stops `requestAnimationFrame` in hidden tabs.
+- `bridge.js` runs two Unity frames by hand on each one, because the browser stops `requestAnimationFrame` in hidden tabs.
 - If the fight still falls behind, the last frame stays on screen, dimmed, until it catches up.
 
 ## Results
@@ -20,10 +20,10 @@ Desktop Chrome, RTX 3060 laptop, one replay.
 
 | After 22 s in another tab | Current | Patched |
 |---|---|---|
-| Behind on return | 21.5 s | 1.5 s |
+| Behind on return | 21.5 s | 1.2 s |
 | Fast forward on screen | yes | no |
 
-Cost while hidden: about 10-14% of one CPU core.
+Cost while hidden: about 8-9% of one CPU core.
 
 ## Files
 
