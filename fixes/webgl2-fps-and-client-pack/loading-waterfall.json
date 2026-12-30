@@ -1,0 +1,179 @@
+{
+  "summary": {
+    "totalRequests": 10,
+    "notFound": [
+      {
+        "url": "/favicon.ico",
+        "status": 404,
+        "bytes": 0,
+        "startMs": 459.7,
+        "durMs": 0
+      }
+    ],
+    "totalBytesMB": 136.72,
+    "topRequestsBySize": [
+      {
+        "url": "/combat-unity/Build/WebCombat_n20.data.unityweb",
+        "mb": 100.95,
+        "startMs": 602.1,
+        "durMs": 509.7
+      },
+      {
+        "url": "/combat-unity/Build/WebCombat_n20.wasm.unityweb",
+        "mb": 35.19,
+        "startMs": 529.9,
+        "durMs": 283.7
+      },
+      {
+        "url": "/combat-unity/Build/WebCombat_n20.framework.js.unityweb",
+        "mb": 0.35,
+        "startMs": 529.2,
+        "durMs": 4.3
+      },
+      {
+        "url": "/combat-unity/Build/WebCombat_n20.loader.js",
+        "mb": 0.11,
+        "startMs": 464,
+        "durMs": 2.8
+      },
+      {
+        "url": "/combat-unity/bridge.js",
+        "mb": 0.08,
+        "startMs": 441.7,
+        "durMs": 2.3
+      },
+      {
+        "url": "/combat-unity/maj.js",
+        "mb": 0.04,
+        "startMs": 441.3,
+        "durMs": 2
+      },
+      {
+        "url": "/combat-unity/build.json",
+        "mb": 0.01,
+        "startMs": 456,
+        "durMs": 3.4
+      },
+      {
+        "url": "/combat-unity/index.html?laborun=1&laboseed=42&labonoui=1&ptscap=0&gfxfps=0&gfxres=1",
+        "mb": 0,
+        "startMs": 425.1,
+        "durMs": 4.2
+      },
+      {
+        "url": "/combat-unity/bridge.css",
+        "mb": 0,
+        "startMs": 440.3,
+        "durMs": 2.8
+      },
+      {
+        "url": "/favicon.ico",
+        "mb": 0,
+        "startMs": 459.7,
+        "durMs": 0
+      }
+    ],
+    "milestones": [
+      {
+        "ms": 1202,
+        "msg": "Initialize engine version: 6000.6.12f1 (ab2f669eaf9f)"
+      },
+      {
+        "ms": 1204,
+        "msg": "Creating WebGL 2.0 context."
+      },
+      {
+        "ms": 1710,
+        "msg": "UnloadTime: 1.700001 ms"
+      },
+      {
+        "ms": 1803,
+        "msg": "CombatWeaponBundles : 17 famille(s) d'armes enregistrée(s) + weapon-shared (arcane, axe, bow, crossbow, curse, dagger, fire, frost, gloves, "
+      },
+      {
+        "ms": 1900,
+        "msg": "Labo3D : préchauffage des shaders (47 variantes)"
+      },
+      {
+        "ms": 1994,
+        "msg": "Labo3D : Fichier introuvable : http:/127.0.0.1:56447/labo_valeurs.xlsx — valeurs du jeu par défaut"
+      },
+      {
+        "ms": 10165,
+        "msg": "Labo3D : graine 42, victoire Guilde en 61,9 s, morts 31,55:1 31,80:1 31,80:1 31,80:1 33,40:1 34,95:1 61,80:1 61,90:1"
+      }
+    ]
+  },
+  "reqLog": [
+    {
+      "url": "/combat-unity/index.html?laborun=1&laboseed=42&labonoui=1&ptscap=0&gfxfps=0&gfxres=1",
+      "status": 200,
+      "bytes": 765,
+      "startMs": 425.1,
+      "durMs": 4.2
+    },
+    {
+      "url": "/combat-unity/bridge.css",
+      "status": 200,
+      "bytes": 476,
+      "startMs": 440.3,
+      "durMs": 2.8
+    },
+    {
+      "url": "/combat-unity/maj.js",
+      "status": 200,
+      "bytes": 36992,
+      "startMs": 441.3,
+      "durMs": 2
+    },
+    {
+      "url": "/combat-unity/bridge.js",
+      "status": 200,
+      "bytes": 79581,
+      "startMs": 441.7,
+      "durMs": 2.3
+    },
+    {
+      "url": "/combat-unity/build.json",
+      "status": 200,
+      "bytes": 6741,
+      "startMs": 456,
+      "durMs": 3.4
+    },
+    {
+      "url": "/favicon.ico",
+      "status": 404,
+      "bytes": 0,
+      "startMs": 459.7,
+      "durMs": 0
+    },
+    {
+      "url": "/combat-unity/Build/WebCombat_n20.loader.js",
+      "status": 200,
+      "bytes": 118806,
+      "startMs": 464,
+      "durMs": 2.8
+    },
+    {
+      "url": "/combat-unity/Build/WebCombat_n20.framework.js.unityweb",
+      "status": 200,
+      "bytes": 365529,
+      "startMs": 529.2,
+      "durMs": 4.3
+    },
+    {
+      "url": "/combat-unity/Build/WebCombat_n20.wasm.unityweb",
+      "status": 200,
+      "bytes": 36903914,
+      "startMs": 529.9,
+      "durMs": 283.7
+    },
+    {
+      "url": "/combat-unity/Build/WebCombat_n20.data.unityweb",
+      "status": 200,
+      "bytes": 105852141,
+      "startMs": 602.1,
+      "durMs": 509.7
+    }
+  ]
+}

@@ -1,0 +1,52 @@
+{
+  "orig": {
+    "label": "ORIG-v2",
+    "benchStats": {
+      "label": "ORIG-v2",
+      "frames": 1260,
+      "fps": 104.7,
+      "avgMs": 9.55,
+      "p50": 8.6,
+      "p95": 13.2,
+      "p99": 24.2,
+      "maxMs": 159.1
+    },
+    "errors": 0,
+    "errorSample": [],
+    "warnings": 0,
+    "warningSample": []
+  },
+  "opt": {
+    "label": "OPT-v2",
+    "benchStats": {
+      "label": "OPT-v2",
+      "frames": 1266,
+      "fps": 105.43,
+      "avgMs": 9.48,
+      "p50": 8.8,
+      "p95": 12.5,
+      "p99": 18.8,
+      "maxMs": 78.7
+    },
+    "errors": 0,
+    "errorSample": [],
+    "warnings": 0,
+    "warningSample": []
+  },
+  "hd": {
+    "label": "AUDIT-1280x720",
+    "benchStats": null,
+    "errors": 0,
+    "errorSample": [],
+    "warnings": 0,
+    "warningSample": []
+  },
+  "mob": {
+    "label": "AUDIT-844x390-mobile",
+    "benchStats": null,
+    "errors": 0,
+    "errorSample": [],
+    "warnings": 0,
+    "warningSample": []
+  }
+}
