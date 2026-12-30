@@ -1,184 +1,221 @@
-# PackTaSmall — Full Technical Audit, Bug Inventory & Fix Roadmap
+# PackTaSmall — Complete Technical Audit, Applied Fixes & Master Roadmap
 
-**Date:** 2026-12-30  
-**Audited Source (Untouched):** `C:\Users\Monster\Desktop\Oria\PackTaSmall-Oyun-Dosyalari`  
-**Optimized Working Copy:** `C:\Users\Monster\Desktop\Oria\PackTaSmall-FPS`  
-**Test Hardware & Environment:** NVIDIA GeForce RTX 3060 Laptop GPU, Intel i7-11800H, Chrome (WebGL 2.0 / D3D11 ANGLE), `1600×900` / `1280×720` / `844×390` (mobile), Unity `6000.6.12f1` (`WebCombat_n20`, Single-Threaded WASM).
+**Date:** December 30, 2026  
+**Original Project (Untouched):** `C:\Users\Monster\Desktop\Oria\PackTaSmall-Oyun-Dosyalari`  
+**Optimized Copy:** `C:\Users\Monster\Desktop\Oria\PackTaSmall-FPS`  
+**GitHub Repository:** `https://github.com/cjosk/pts-fixes` (Commit `4acfffe` + updated master report)  
+**Test Hardware & Environment:** NVIDIA GeForce RTX 3060 Laptop GPU, Intel i7-11800H, Chrome (WebGL 2.0 / D3D11 ANGLE), `1600×900` (desktop), `1280×720` (laptop HD), `844×390` (mobile landscape), Unity `6000.6.12f1` (`WebCombat_n20`, Single-Threaded WASM).
 
-> **Evidence Policy:** Every finding in this document is backed by direct runtime profiling (Chrome CDP), `zlib` compression measurements, IL2CPP v108 metadata inspection (REA), static code verification, or live screenshots. Verified non-issues (e.g., false-positive XSS sinks) are explicitly marked as clean.
-
----
-
-## Executive Summary
-
-| Category | Key Measured Result / Finding | Status |
-|---|---|---|
-| **Uncapped 20v20 Combat FPS** | **67.98 FPS → 85.81 FPS (+26.23%)**; heavy thermal load **51.57 → 71.63 FPS (+38.9%)** | **Fixed & Verified** in `PackTaSmall-FPS` |
-| **Frame Stutters (P99 & Max)** | P99 **54.0 ms → 38.0 ms (-29.6%)**; v2 worst spike **159.1 ms → 78.7 ms (-50.5%)** | **Fixed & Verified** in `PackTaSmall-FPS` |
-| **Mobile Black Screen (`ptsmobile=1`)** | Missing `WebCombat_mobileN21.*` referenced by `build.json` caused permanent black canvas | **Fixed & Verified** (`844×390` live render) |
-| **Server Bandwidth / Egress Cost** | **2.62 GB** static assets, **3× duplicate `albion-common` (200.9 MB)**, uncompressed `Build/` (**-37.3 MB** with Brotli), mobile decor cache disabled | **Open (P0 Infrastructure / Pipeline)** |
-| **Apple Safari Audio Failure** | All **66** web client audio files (7.97 MB) are `.ogg` only (unsupported in iOS/macOS Safari) | **Open (P0 Asset Pipeline)** |
-| **Memory Lifecycle / OOM Risk** | Zero `unityInstance.Quit()` calls; desktop teardown skips `loseContext()`; `navigator.deviceMemory ?? 8` misclassifies 4 GB Safari/Firefox devices | **Open (P1 Web Client)** |
-| **API / Worker Reliability** | No `AbortController` timeout (in-flight GET deadlock), double full-cache wipe on every mutation, WASM Worker startup race condition | **Open (P1 Web Client)** |
-| **UI / UX & Visual Polish** | Low-contrast white nameplates on bright snow ground, overlapping nameplates in clashes, desktop keyboard bar visible on mobile, `1280×720` side panels covering players | **Open (P1 Unity Source / UI)** |
+> **Evidence Standard:** Every finding in this document is backed by live Chrome CDP profiling, alternating A/B benchmarks, `zlib` compression tests, REA (`rea-agents@7.0.0`) + IL2CPP v108 metadata inspection, static source verification, or captured multi-resolution screenshots. Verified clean areas (e.g., non-XSS `innerHTML` uses) are explicitly documented to avoid false positives.
 
 ---
 
-## Part 1 — Fixes Already Applied & Verified in `PackTaSmall-FPS`
+## 1. Executive Benchmark Summary (Measured Real Results)
 
-### 1.1 WebGL2 & Emscripten Glue Overhaul (`combat-unity/Build/WebCombat_n20.framework.js.unityweb`)
-* **Eliminated synchronous `GLctx.getParameter(36663)` (`GL_COPY_WRITE_BUFFER_BINDING`) queries:** Dropped from **24.3 calls/frame (19,992 calls / 8s) → 0 calls/frame** by tracking all buffer targets (`ARRAY`, `ELEMENT_ARRAY` per-VAO, `COPY_WRITE`, `COPY_READ`, `UNIFORM`, `PIXEL_PACK`, `PIXEL_UNPACK`) in JS.
-* **Eliminated synchronous `GLctx.getParameter(34965)` on `bindVertexArray`:** Restores per-VAO cached IBO binding in O(1).
-* **Deferred/Lazy `TEXTURE_2D` + `activeTexture` coalescing:** Eliminated **100%** of overwritten-unused texture binds (**21.4/frame → 0/frame**), cut `bindTexture` by **-20.3%** and `activeTexture` by **-37.6%**.
-* **Zero-copy WebGL2 data uploads & uniforms:** Replaced `HEAPU8.subarray(...)` in `bufferSubData` / `glUnmapBuffer` / `glFlushMappedBufferRange` with the WebGL2 5-argument `bufferSubData(target, off, HEAPU8, ptr, len)` overload; added a reusable scratch buffer for `glMapBufferRange` (avoiding per-call `_malloc`/`_free`); replaced JS float-copy loops in `uniform1fv/2fv/3fv/4fv/Matrix4fv` with direct `HEAPF32` offset+length calls.
-* **Skipped 16-iteration per-draw client-side vertex attribute loop:** Fast path in `glDrawElements` / `glDrawArrays` when no client-side vertex arrays are active.
-* **Exact GL state cache:** Cached `useProgram`, `enable`/`disable`, `bindFramebuffer` (draw/read), `bindBufferBase`/`bindBufferRange` (UBO slots), per-VAO `enableVertexAttribArray`/`disableVertexAttribArray`, `cullFace` (-97%), `blendEquationSeparate` (-100%), `blendFuncSeparate`, `depthFunc`, `depthMask`, `colorMask`, `viewport`, `scissor`.
-* **Forced `powerPreference: "high-performance"`** on WebGL2 context creation for dual-GPU laptops.
+Alternating 4-pass A/B benchmark (`ORIG-1 → OPT-1 → ORIG-2 → OPT-2`) on RTX 3060, `1600×900`, **both versions uncapped (`ptscap=0&gfxfps=0&gfxres=1`)**, **zero graphics quality reduction**:
 
-### 1.2 Unity Bridge & Multi-Screen Fixes (`combat-unity/bridge.js`, `castle/`, `hub/`, `portail/`)
-* **Fixed O(N) MP4 audio scanner (`rateOf()`):** Replaced full-buffer linear scan (which consumed **10.18% of active CPU** during audio decode) with an O(10) MP4 box-walker that jumps past `mdat`.
-* **Removed 3-second `CompressionStream("gzip")` stall** on decor Cache Storage writes (`packDecor`).
-* **Reused `ribbon` GPU readback `Uint8Array`** instead of allocating per read.
-* **Fixed FPS limiter across all 4 Unity bridges:** Desktop defaults to uncapped; fixed `divisor()` bug where 60 FPS cap allowed 100 FPS on 100 Hz displays.
-* **Fixed mobile black screen (`ptsmobile=1`):** Added `HEAD` probe for `build.ios.loader` with automatic fallback to `WebCombat_n20` when `WebCombat_mobileN21.*` is missing.
-* **Enabled pinch-to-zoom on all mobile devices** (previously restricted to `mobilePlayer` / `build.ios` only) and lowered mobile DPR floor from `1.5` → `1.0`.
-
-### 1.3 Client UI, SFX & Layout Fixes (`assets/`)
-* **Fixed `low` graphics preset (`assets/social-gfx-BxhTUCbR.js`):** Disabled `life` and `fires` on `low` preset (previously both remained `true`).
-* **Fixed SFX clipping & voice-steal clicks (`assets/audio-6T16DHL6.js`):** Added `DynamicsCompressorNode` (`-6 dB` threshold, `6:1` ratio) on master bus, added 8 ms gain ramp-down before `stop()` at the 28-voice limit, added `webkitAudioContext` fallback, and cleared `src = ""` on retired music elements.
-* **Eliminated 144 Hz forced layout reflows:** Throttled per-frame `getBoundingClientRect()` in `assets/creator-stage-BzfYciaY.js` and `assets/draft-stage-DHI9pmEZ.js`.
-* **Fixed iOS Safari `100vh` viewport clipping:** Replaced `100vh` with `100dvh` in `assets/killboard-BfB5OT6M.css` and `assets/social-graphics-CZZu9jBW.css`.
-* **Fixed French percentage spacing in Turkish admin strings:** `assets/tr.admin-CCnr4wWW.json` (`+1 %` → `+%1`).
+| Metric | Original | Optimized (`PackTaSmall-FPS`) | Gain |
+|---|---:|---:|---:|
+| **Average FPS (4-pass mean)** | 67.98 FPS | **85.81 FPS** | **+26.23% (+17.83 FPS)** |
+| **Pass 1 FPS (normal load)** | 84.39 FPS | **99.98 FPS** | **+18.5% (+15.59 FPS)** |
+| **Pass 2 FPS (heavy / thermal load)** | 51.57 FPS | **71.63 FPS** | **+38.9% (+20.06 FPS)** |
+| **Average Frame Time** | 15.62 ms | **11.98 ms** | **-23.3%** |
+| **P50 Frame Time** | 12.85 ms | **10.50 ms** | **-18.3%** |
+| **P95 Frame Time** | 31.90 ms | **21.10 ms** | **-33.9%** |
+| **P99 Frame Time (stutters)** | 54.00 ms | **38.00 ms** | **-29.63%** |
+| **v2 P99 Frame Time** | 24.20 ms | **18.80 ms** | **-22.3%** |
+| **v2 Worst Single Frame (Max Spike)** | 159.10 ms | **78.70 ms** | **-50.5% (cut in half)** |
+| **`GLctx.getParameter(36663)` / frame** | 24.3 (19,992 / 8s) | **0.0** | **-100%** |
+| **Overwritten Unused `bindTexture` / frame** | 21.4 (17,651 / 8s) | **0.0** | **-100%** |
+| **`activeTexture` / frame** | 71.5 | **44.6** | **-37.6%** |
+| **`bindTexture` / frame** | 105.0 | **83.7** | **-20.3%** |
+| **`cullFace` / frame** | 3.3 | **0.1** | **-97.0%** |
+| **`blendEquationSeparate` / frame** | 2.6 | **0.0** | **-100%** |
+| **Mobile `844×390` (`ptsmobile=1`)** | Permanent black screen | **Live 20v20 render (`1688×780`)** | **Fixed** |
+| **WebGL / Runtime Errors** | 0 | **0** | Clean |
 
 ---
 
-## Part 2 — Remaining Issues to Fix (Prioritized)
+## 2. ALREADY FIXED & UPLOADED TO GITHUB (`cjosk/pts-fixes`)
 
-### P0 — Critical (High Player Impact or High Direct Server Cost)
+All **12 modified files** + standalone launcher (`FPS-Demo.cmd`) + raw benchmark JSONs (`ab-results.json`, `v2-audit.json`, `loading-waterfall.json`) were pushed to **`https://github.com/cjosk/pts-fixes`** under `fixes/webgl2-fps-and-client-pack/`.
 
-#### 1. Server Egress / Bandwidth Bloat (2.62 GB Static Footprint)
-* **Evidence:**
-  * `assets/unity/`: **1,251.08 MB** (28 files) — includes **3 separate hashed copies of `albion-common`** (`67.21 MB + 67.21 MB + 66.48 MB = 200.90 MB`).
-  * `assets/decor/`: **904.15 MB** (39 files) — 7 uncompressed GLB maps (`maison_marais/carte.beff2f8a.glb` alone is **222.60 MB**, 100% 32-bit indices `u32Indices: 17`, no Meshopt/Draco compression, embedded PNG/JPEG).
-  * `combat-unity/Build/`: **136.60 MB** uncompressed (`WebCombat_n20.wasm.unityweb` 35.19 MB compresses to **10.89 MB** with Brotli-6, **-69.1%**; `framework.js` **-78.0%**; total **-37.3 MB** saved on cold load).
-  * `combat-unity/bridge.js:243`: `mobile ? Promise.resolve(null) : caches.open(DECOR)` disables decor Cache Storage on mobile, forcing repeated 59–222 MB downloads.
-* **Fix:**
-  1. Host `assets/unity/`, `assets/decor/`, `combat-unity/Build/`, and `combat-unity/Bundles/` on **zero-egress Cloudflare R2 + Cloudflare CDN** (`x-pts-blocks` CDN separation is already supported in `preload-BlE3ACQg.js`).
-  2. Serve pre-compressed Brotli (`.br`) with `Content-Encoding: br` and `Cache-Control: public, max-age=31536000, immutable`.
-  3. Deduplicate `albion-common` across Hub, Castle, and Portail (**-134 MB/user**).
-  4. Compress `.glb` maps with `gltfpack -cc` (Meshopt + 16-bit indices + WebP/KTX2 textures) — target **-65% to -75%**.
-  5. Enable a bounded 1–2 map LRU Cache Storage on mobile devices.
+### 2.1 WebGL2 & Emscripten Engine Glue
+* **GitHub Path:** `fixes/webgl2-fps-and-client-pack/combat-unity/Build/WebCombat_n20.framework.js.unityweb`
+* **Problems Found:**
+  1. Unity uploads **3.62 MB/frame** of dynamic vertex/skinning/VFX buffers via `glMapBufferRange` / `glUnmapBuffer`; Emscripten's `emscriptenWebGLGetBufferBinding` issued **24.3 synchronous `GLctx.getParameter(36663)` (`GL_COPY_WRITE_BUFFER_BINDING`) queries/frame** (19,992 in 8s), and `_emscripten_glBindVertexArray` queried `GLctx.getParameter(34965)` on every VAO bind.
+  2. Every `bufferSubData` / `glUnmapBuffer` / `glFlushMappedBufferRange` allocated a fresh `HEAPU8.subarray(...)` view, and `glMapBufferRange` called `_malloc`/`_free` on every upload.
+  3. `uniform1fv/2fv/3fv/4fv/Matrix4fv` copied floats element-by-element in JS loops into temp buffers.
+  4. `glDrawElements` / `glDrawArrays` (357–1,600×/frame) ran a 16-iteration `preDrawHandleClientVertexAttribBindings` loop on every draw call even when no client-side vertex arrays were used.
+  5. **20.3%** of `bindTexture` calls (21.4/frame) were overwritten unused on the same texture unit; **37.6%** of `activeTexture` calls were redundant.
+  6. Redundant calls to `useProgram`, `enable`/`disable`, `bindFramebuffer`, `bindBufferBase`/`bindBufferRange`, `enableVertexAttribArray`/`disableVertexAttribArray`, `cullFace`, `blendEquationSeparate`, `blendFuncSeparate`, `depthFunc`, `depthMask`, `colorMask`, `viewport`, `scissor`.
+  7. Missing `powerPreference: "high-performance"` on WebGL2 context creation for dual-GPU laptops.
+* **How It Was Fixed:**
+  * Cached all buffer targets (`ARRAY`, per-VAO `ELEMENT_ARRAY`, `COPY_WRITE`, `COPY_READ`, `UNIFORM`, `PIXEL_PACK`, `PIXEL_UNPACK`) in JS → eliminated **100%** of `getParameter(36663)` and `getParameter(34965)`.
+  * Switched to WebGL2 zero-copy 5-arg `bufferSubData(target, off, HEAPU8, ptr, len)` and direct `HEAPF32` `uniform*fv`/`uniformMatrix*fv`; added reusable scratch buffer for `glMapBufferRange`.
+  * Added `_csCount` fast-path skipping the 16-iteration client-attrib loop on every draw.
+  * Implemented 32-bit bitmask lazy/deferred `TEXTURE_2D` + `activeTexture` coalescing (flushing only dirty units before draw/tex ops).
+  * Added exact GL state caching for all hot state setters + forced `powerPreference: "high-performance"`.
 
-#### 2. iOS / macOS Safari Audio Incompatibility (100% `.ogg` Web Audio)
-* **Evidence:** All **66** files in `assets/audio/` (7.97 MB, including `music-Island.a3e42cb9.ogg` at 1.27 MB) are `.ogg` only. `assets/audio-6T16DHL6.js` loads them via `new Audio()` and `decodeAudioData()`. Safari on iOS and macOS does not support Ogg Vorbis; errors are silently swallowed (`catch(() => null)`).
-* **Fix:** Generate `.m4a` (AAC) companions for all 66 audio files and select format via `Audio.prototype.canPlayType('audio/ogg; codecs="vorbis"')`.
+### 2.2 All 4 Unity Bridges (FPS Pacing, Mobile Black Screen, Audio Scanner, Cache, Ribbon Readback)
+* **GitHub Paths:**
+  * `fixes/webgl2-fps-and-client-pack/combat-unity/bridge.js`
+  * `fixes/webgl2-fps-and-client-pack/combat-unity/castle/bridge.js`
+  * `fixes/webgl2-fps-and-client-pack/combat-unity/hub/bridge.js`
+  * `fixes/webgl2-fps-and-client-pack/combat-unity/portail/bridge.js`
+* **Problems Found & Fixed:**
+  1. **FPS Limiter Bug:** `divisor()` allowed 100 FPS on 100 Hz displays when 60 FPS was selected, and desktop was capped to 60 FPS by default → Desktop now defaults to uncapped; exact interval pacing (`1000 / gfxFps - refresh * 0.45`) applied across all 4 bridges.
+  2. **Mobile Black Screen (`ptsmobile=1`):** `build.json`'s `ios` block pointed to missing `WebCombat_mobileN21.*` files with no fallback → Added `HEAD` probe on `build.ios.loader` with automatic fallback to `WebCombat_n20` (verified live on `844×390`).
+  3. **Mobile DPR Paradox & Missing Pinch:** Mobile DPR floor was `1.5` (higher than desktop's `0.75`!) and `enablePinch()` only ran for `mobilePlayer` (`build.ios`) → Lowered mobile DPR floor `1.5 → 1.0` and enabled pinch on all mobile devices.
+  4. **`rateOf()` CPU Spike (10.18% active CPU during audio decode):** Scanned every byte of every MP4 audio file (`mdat` included) linearly → Replaced with O(10) MP4 box-walker skipping `mdat`.
+  5. **Gzip Cache Stall:** `packDecor` ran `CompressionStream("gzip")` (3,049 ms write / 501 ms re-read on 233 MB map) → Switched to raw cache storage (789 ms write / 133 ms re-read, **-73.5%**).
+  6. **Ribbon Readback Allocation:** Reused a persistent `Uint8Array` buffer instead of allocating per read.
 
-#### 3. API Request Deadlock (No Timeout) & Nuclear Cache Wipe (`assets/api-DHAgaukm.js`)
-* **Evidence:**
-  * `d()` calls `fetch()` with **no `AbortController` timeout**. Combined with in-flight GET deduplication (`i = new Map`), a stalled mobile network request permanently deadlocks all subsequent callers to the same endpoint.
-  * Every `POST`/`PUT`/`DELETE` (except `/presence|poll|peek|board`) invokes `l()` **twice** (before and after `fetch`), wiping all 40 cached GET endpoints (`a.clear()`) and `/api/v1/enchant` (`s = null`), multiplying API/DB read load.
-* **Fix:**
-  1. Add a default `15s` `AbortController` timeout to `fetch()` and ensure `i.delete(url)` runs on timeout/abort.
-  2. Replace global `a.clear()` with prefix/tag-based selective invalidation (e.g., `/api/v1/guild/*` invalidates only `guild` entries).
-  3. Add automatic bounded retry/backoff for `429` responses using the already-parsed `retryAfterMs`.
-  4. Add Edge Cache headers (`Cache-Control: public, s-maxage=15, stale-while-revalidate=60`) on shared read endpoints (`/api/v1/guilds/ranking`, `/api/v1/ladder`, `/api/v1/tournament/list`, `/api/v1/castle/maps`).
-
-#### 4. WASM Simulation Worker Startup Race Condition (`assets/client-BtV3oS5Q.js`)
-* **Evidence:** `call()` posts messages and records entries in `this.pending` before `this.ready` resolves. If the Worker fails during initialization (`!n` branch in `e.onerror`), it falls back to `this.local` via `a()` without rejecting or replaying `this.pending`, leaving callers permanently hung.
-* **Fix:** Either await `this.ready` before posting to the worker, or drain and replay/reject `this.pending` inside the `!n` fallback path.
-
----
-
-### P1 — High (Major Visual, UX, Performance, or Stability Impact)
-
-#### 5. Unity Engine CPU Bottleneck (~83.4% WASM), 7.82M-Triangle Maps, Texture & Animation Bloat *(Requires Unity Source)*
-* **Evidence (Live 20v20 Combat Profile + Static/Isolated GPU Measurements):**
-  * After WebGL2 glue optimizations, **83.4%** of active CPU is inside Unity WASM (`wasm-function[31860]` = **14.8%**, `wasm-function[39705]` = **3.9%**), uploading **3.62 MB/frame** via `bufferSubData` and issuing **357–1,600 draw calls/frame** (vertex attribute calls jump from **~880 → ~5,500/frame** in peak clashes).
-  * IL2CPP v108 metadata revealed a **4-pass frosted glass HUD blur (`HudGlass A/B`, `flou 1/2/3`)** plus a **multi-pass Bloom pyramid (`BloomSetup/Prefilter/Downsample/Upsample`)** running every frame (driving **34.5 `bindFramebuffer` calls/frame**).
-  * Remaining 78 ms max spikes are driven by mid-combat synchronous shader compilation (`getProgramParameter` = 2.6% CPU).
-  * **Unchunked Map Geometry (8×8 Spatial Culling Simulation & Isolated RTX 3060 GPU Benchmark):**
-    * Isolated close-camera GPU time dropped **0.640 ms → 0.136 ms (-78.8%)**, triangles **7,821,264 → 786,836 (-89.9%)**, 8×8 chunk draw calls **93 → 44 (-52.7%)** with 0 pixel difference across 98 visual checks:
-
-    | Map | Current Triangles | Median After 8×8 Split | Triangle Reduction |
-    |---|---:|---:|---:|
-    | `Marais` | 7,821,264 | 1,407,001 | **-82%** |
-    | `Forêt` | 4,311,222 | 850,424 | **-80%** |
-    | `Clap` | 3,995,223 | 778,471 | **-81%** |
-    | `Neutre` | 3,812,685 | 726,541 | **-81%** |
-    | `Désert` | 2,686,844 | 416,405 | **-85%** |
-
-  * **Asset & VRAM Bloat Inventory (Static Analysis):**
-    * **Duplicate Unity Objects:** **184.34 MB** identical object data across Unity data packages.
-    * **Animations:** **2,563 animation clips** totaling **221.93 MB** (plus temporary pose-matrix allocations during animation evaluation).
-    * **Oversized Color Palette Texture:** Single uncompressed color palette texture is **22.37 MB** (2048×2048, largely empty grey area; **5.59 MB** in mip levels alone).
-    * **16-bit Index Optimization Potential:** **46.68 MB** recoverable across 32-bit index buffers.
-    * **Duplicate GLB Textures:** **24.81 MB** duplicated embedded textures across map GLBs.
-    * **Mobile DXT→RGBA8 VRAM Explosion:** **113.98 MB** of DXT/S3TC combat textures decompress to **~495.59 MB RGBA8** in VRAM on mobile devices lacking S3TC support (requires platform-specific ASTC builds).
-    * **Browser Cache Gzip Stall (233 MB `maison_marais` Chrome test):** Existing gzip write **3,049 ms → 789 ms** raw cache; re-read **501 ms → 133 ms (-73.5%)** *(already fixed in `PackTaSmall-FPS/combat-unity/bridge.js`)*.
-    * **Character Preview Over-Rendering:** Preview loops render at **144 Hz** for **30 FPS** character animations (should throttle to animation cadence when camera is idle).
-    * **WebGL 2 vs WebGPU (Isolated RTX 3060 Test):** Nearly identical on current geometry (Close: `0.154 ms` vs `0.153 ms`; Mid: `0.814 ms` vs `0.819 ms`; Far: `1.760 ms` vs `1.769 ms`) — recommend dual-backend architecture (WebGL 2 default + opt-in WebGPU on supported hardware).
-* **Fix (Unity Source):**
-  1. Enable **SRP Batcher** + **GPU Instancing** + `sharedMaterial` audit to cut draw calls and `vertexAttribPointer` volume.
-  2. Implement **Animation Culling** (`Cull Completely`, `updateWhenOffscreen = false`), **Animation LOD** (30 Hz update for distant characters), zero-allocation pose matrix writing, and GPU skinning.
-  3. Disable or halve `HudGlass` blur passes on medium/low/mobile tiers; separate Bloom from combat readability.
-  4. Expand `ShaderVariantCollection` warmup to cover all 20v20 combat VFX shaders prior to match start.
-  5. Split 7.82M-triangle maps into 8×8 spatial chunks with frustum culling, 16-bit indices, and LOD/HLOD.
-  6. Consolidate shared animations/textures into a single common bundle, trim/compress the 22.37 MB palette texture, and ship ASTC texture builds for mobile.
-  7. Throttle idle 3D character preview rendering to 30 FPS when the user is not orbiting the camera.
-
-#### 6. Unity Iframe Memory Leak & OOM Risk (`assets/fresh-page-BxGS-oKm.js`, `assets/combat-unity-UvhiACX1.js`)
-* **Evidence:**
-  * Zero `unityInstance.Quit()` calls across the entire codebase.
-  * `fresh-page-BxGS-oKm.js` (`s(e)`) only calls `WEBGL_lose_context` when `mobile === true` (`if (n)`). Desktop iframe teardowns remove the DOM node without freeing the **546 MB WASM heap** or WebGL2 context (risking Chromium's 16-context limit).
-  * `combat-unity-UvhiACX1.js` uses `(navigator.deviceMemory ?? 8)`. Safari and Firefox do not implement `deviceMemory`, so 4 GB RAM iPads/Firefox machines are misclassified as 8 GB machines and trigger early combat preloading.
-  * `assets/guild-kit-D5z9maW1.js` calls `URL.createObjectURL` without ever calling `URL.revokeObjectURL`.
-* **Fix:** Call `loseContext()` and `unityInstance.Quit()` (with a short timeout guard) on **both** desktop and mobile before removing Unity iframes; default unknown `deviceMemory` conservatively (`?? 4`); revoke object URLs in `guild-kit`.
-
-#### 7. Combat HUD Readability, Overlap & Mobile Controls *(Requires Unity Source + Web Client)*
-* **Evidence (Live Screenshots `1600×900`, `1280×720`, `844×390`):**
-  * **Nameplate & Event Banner Contrast:** White/light-grey player names and event announcements (`"8 % CANDA KURTARILDI"`, `"7 OYUNCU YAKALANDI"`) lack dark outlines/scrims and become unreadable on bright snow terrain and over white additive AoE explosions.
-  * **Clash Overlap:** Nameplates, health bars, and crown icons stack directly on top of one another in dense 20v20 engagements.
-  * **Side Roster Panels:** 20+20 roster panels occupy **~35% of screen width**, hiding flank characters (`SOFTFLY`, `FREEZUX`, `PWALANE`, `BEHEMOTH`) on `1280×720` and `844×390`.
-  * **Leader Badge Mismatch:** Right panel displays a gold leader icon next to `AROBASS`, while the left panel omits it even though `JUMPLEBOW` wears a gold crown in the arena.
-  * **Mobile HUD on `844×390`:** Desktop keyboard shortcut bar (`J Günlük | N İsimler | B Can barları...`, ~16 px tall) is still rendered on mobile; roster collapse tabs (`<` / `>`) are ~12 px wide (well below 44×44 px touch target minimum); long names truncate (`PASCALLADAL...`).
-  * **Fragile Mobile Input Hack (`assets/phone-combat-Cq2bC68m.js`):** Dispatches synthetic untrusted `KeyboardEvent`s with a 100 ms `keyup` timer and provides no active/inactive toggle state on mobile HUD buttons.
-* **Fix:** Add dark outline/shadow to nameplates and dark scrim plates to event banners; add compact/collapsible roster mode on `<= 1280px`; replace synthetic `KeyboardEvent` mobile controls with explicit `postMessage` commands + active toggle states; hide keyboard shortcut bar on touch devices; enlarge touch targets to `>= 44×44 px`.
-
-#### 8. VFX Overdraw & Additive White-Out (`assets/vfx-qIbwofx7.json` + Unity VFX)
-* **Evidence:** Heaviest spells stack **10–14 layers** each (`fallen`: 14, `sancti`/`exalted`/`damnation`: 13, `ga`/`infernal`/`brim`: 11, `golem`: 10). Overlapping AoEs in 20v20 reach 50–80 transparent layers and cause bright white overexposure that hides AoE boundaries on light maps.
-* **Fix:** Separate high-contrast **gameplay telegraph rings** (always visible, dark rim on light maps) from **cosmetic particle/glow layers** (capped via a per-frame VFX budget and scaled down on low/mobile tiers).
+### 2.3 Client Graphics Preset, SFX, Layout Reflow, CSS & Localization Fixes
+* **`fixes/webgl2-fps-and-client-pack/assets/social-gfx-BxhTUCbR.js`:** Disabled `life` and `fires` on `low` preset (previously both remained `true`).
+* **`fixes/webgl2-fps-and-client-pack/assets/audio-6T16DHL6.js`:** Added `DynamicsCompressorNode` (`-6 dB`, `6:1`) on master bus to prevent 20v20 clipping, added 8 ms gain ramp-down before `stop()` at the 28-voice limit to eliminate digital clicks/pops, added `webkitAudioContext` fallback, and cleared `src = ""` on retired `<audio>` tracks.
+* **`fixes/webgl2-fps-and-client-pack/assets/creator-stage-BzfYciaY.js` & `draft-stage-DHI9pmEZ.js`:** Throttled 144 Hz forced layout reflow `getBoundingClientRect()` calls to every 15 frames.
+* **`fixes/webgl2-fps-and-client-pack/assets/killboard-BfB5OT6M.css` & `social-graphics-CZZu9jBW.css`:** Replaced `100vh` with `100dvh` to fix iOS Safari address bar clipping.
+* **`fixes/webgl2-fps-and-client-pack/assets/tr.admin-CCnr4wWW.json`:** Fixed French percentage spacing `+1 % / +2 % / +3 %` → `+%1 / +%2 / +%3`.
 
 ---
 
-### P2 — Medium (Polish, UX Consistency & Operational Hygiene)
+## 3. REMAINING ISSUES TO FIX (COMPLETE INVENTORY BY CATEGORY & FILE)
 
-#### 9. Loading Screen UX & 8.17s Silent Gap
-* **Evidence:** Measured cold-start waterfall shows an **8.17-second gap** (`1.99s → 10.16s`) between shader warmup and combat start where the scene sits frozen at `0:00`. `weaponsProgress` sends `done` bytes without `total`, so no weapon-download progress is shown; the fallback retry UI (`We`, `k = 45e3`) only appears after **45 seconds**.
-* **Fix:** Include `total` bytes in `weaponsProgress` (known from `build.json` / bundle manifest), surface explicit stage labels (*Downloading build → Loading map → Preparing weapons & shaders*), and lower the "Taking longer than expected / Retry" prompt threshold to ~20s. Also add `/favicon.ico` to eliminate 404 noise.
+### 3.1 Server Cost & Bandwidth / Egress Optimization (2.62 GB Static Footprint)
 
-#### 10. CSS Touch Hover Stickiness, `z-index` Collisions & Reduced Motion
-* **Evidence (101 CSS files):**
-  * **69 of 101 CSS files** use `:hover` without `@media (hover: hover)` (sticky hover states on touchscreens).
-  * Only **19 of 101 CSS files** support `prefers-reduced-motion` (continuous `drop-shadow`/`box-shadow` keyframes in `card`, `castle`, `draft-plateau`, `packs`, `reveal` run unchecked).
-  * `draft-plateau-C5T-2oSF.css` and `heraldic-select-Cbdcnx7d.css` both hardcode `z-index: 9999`.
-* **Fix:** Wrap hover-only styles in `@media (hover: hover)`, add `@media (prefers-reduced-motion: reduce)` guards on continuous glow animations, and centralize `z-index` layers into CSS custom properties.
+#### Exact Measured Disk / Egress Footprint
+| Folder | Size | File Count | Cost Impact |
+|---|---:|---:|---|
+| `assets/unity/` *(Hub, Castle, Portail, iOS)* | **1,251.08 MB** | 28 | Largest single egress source |
+| `assets/decor/` *(7 map decors)* | **904.15 MB** | 39 | Single map `maison_marais` = **222.60 MB** (`carte.beff2f8a.glb`) |
+| `combat-unity/Bundles/` *(18 weapon bundles)* | **229.01 MB** | 18 | `weapon-shared.br` alone = **45.7 MB** |
+| `combat-unity/Build/` *(Main combat build)* | **136.60 MB** | 4 | **Uncompressed** (`data` 100.95 MB + `wasm` 35.19 MB) |
+| `assets/ui/` | **89.67 MB** | **1,987** | High HTTP request count |
+| `assets/audio/` | **7.97 MB** | 66 | Low bandwidth, Safari format issue |
 
-#### 11. Localization, Unlabeled Score Counter & Asset Cleanup
-* **Evidence:**
-  * Hardcoded C# IL2CPP literal `"{0} %"` produces French spacing in Turkish (`"8 % CANDA KURTARILDI"` → should be `"%8 CANDA KURTARILDI"`).
-  * Overlong Turkish strings: `v3.web.gpuOffShort` (91 chars), `RAPIERSTAB` (336 chars).
-  * The small `0` counter beneath the top `20 | 0:13 | 20` scoreboard has no label or icon explaining what it counts.
-  * `assets/ui/` contains **55 exact SHA-256 duplicate WebP files (3.35 MB)** (e.g., `fight/arena.7cc4ebf6.webp` and `fight/arenas/average.7cc4ebf6.webp`).
-  * Background `60s` intervals (`fresh-page`, `guild-challenge`, `guild-season`, `shell`) should pause when `document.hidden === true`.
+#### Cost Projection (~600 MB First Download Per New Player)
+| Scale | Total Egress | Classic Cloud/VPS ($0.09/GB) | Cloudflare R2 + Brotli + Immutable Cache |
+|---|---:|---:|---:|
+| **10,000 new players** | ~6 TB | **~$540** | **~$1–5** |
+| **100,000 new players** | ~60 TB | **~$5,400** | **~$5–15** |
 
-#### 12. Client Crash & Performance Telemetry (Observability)
-* **Evidence:** No structured error/crash reporting (Sentry/custom endpoint) for `OOM`, `webglcontextlost`, `45s` loading timeouts, or `150ms+` frame spikes.
-* **Fix:** Send lightweight sampled beacons (`navigator.sendBeacon`) for fatal Unity errors, OOM aborts, WebGL context loss, and loading timeouts.
+#### Actionable Server Cost Fixes
+1. **Move Static Assets to Zero-Egress CDN (Cloudflare R2 + Cloudflare CDN):**
+   * Host `assets/unity/`, `assets/decor/`, `combat-unity/Build/`, `combat-unity/Bundles/` on R2 ($0 egress; 3 GB storage ≈ $0.05/month).
+   * Add `Cache-Control: public, max-age=31536000, immutable` (all files are already content-hashed, e.g., `carte.beff2f8a.glb`, `castle.d2b73759.data`).
+   * `assets/preload-BlE3ACQg.js` already supports a dedicated CDN host via `x-pts-blocks`.
+2. **Merge 3 Duplicate `albion-common` Copies (`assets/unity/`):**
+   * Currently shipping 3 separate hashes: `albion-common.10774b7b.bndl` (67.21 MB) + `albion-common.5835600f.bndl` (67.21 MB) + `albion-common.45d63224.bndl` (66.48 MB) = **200.90 MB**. Consolidating saves **-134 MB/user**.
+3. **Serve Pre-Compressed Brotli (`.br`) for `combat-unity/Build/` (Measured via `zlib`):**
+   * `WebCombat_n20.wasm.unityweb`: **35.19 MB → 10.89 MB (-69.1%, -24.30 MB)** (Gzip-6: 12.55 MB).
+   * `WebCombat_n20.framework.js.unityweb`: **0.34 MB → 0.08 MB (-78.0%, -0.26 MB)**.
+   * `WebCombat_n20.data.unityweb` (10 MB sample): **100.95 MB → ~88.2 MB (-12.6%, -12.7 MB)** *(internal `data.unity3d` is already Unity LZ4-compressed)*.
+   * **Total cold-load savings:** **136.72 MB → ~99.4 MB (-37.3 MB, -27.3%)**. On 50 Mbps internet: **~22s → ~16s**; on 20 Mbps internet, uncompressed takes ~55s (risking the 45s stall / 75s startup timeout).
+4. **Compress 7 Map `.glb` Files (`assets/decor/` — 829 MB):**
+   * `maison_marais` (222.60 MB), `maison_foret` (133.23 MB), `maison_clap` (118.31 MB), `maison_neutre` (112.35 MB), `maison_brawl` (93.90 MB), `maison_desert` (89.85 MB), `maison_prairie_neutre` (59.05 MB).
+   * `maison_marais` inspection: `extensionsUsed: ["PTS_web_quantized"]` — **no Meshopt/Draco**, **17/17 primitives use 32-bit indices (`u32Indices: 17, u16Indices: 0`)**, embedded images are **4 PNG + 4 JPEG** (not WebP/KTX2).
+   * Apply `gltfpack -cc` (Meshopt + quantization) + 16-bit indices (**46.68 MB** savings) + remove **24.81 MB** duplicate GLB textures + HTTP Brotli → **-65% to -75% total size** (829 MB → ~220–280 MB).
+5. **Re-enable Bounded Mobile Decor Cache (`combat-unity/bridge.js:243`):**
+   * `mobile ? Promise.resolve(null) : caches.open(DECOR)` forces mobile users to re-download 59–222 MB maps whenever HTTP cache evicts them. Add a 1–2 map LRU Cache Storage on mobile (**-60% to -80% mobile egress**).
+6. **Lazy-Load Only Active Match Assets:** Do not prefetch unused maps or all 18 weapon bundles (229 MB) from the Hub.
+7. **Consolidate Small UI Icons & Remove Duplicates (`assets/ui/` — 1,987 files, 89.67 MB):**
+   * Already 1,963 `.webp` + 24 `.svg` (good!), but contains **55 exact SHA-256 duplicates (3.35 MB)** (e.g., `fight/arena.7cc4ebf6.webp` and `fight/arenas/average.7cc4ebf6.webp`, 510 KB each). Sprite/atlas frequently used small icons to cut per-request storage/CDN costs by 80%+.
+8. **Edge Cache Shared Read APIs & Move `PTFR` Replays to R2:**
+   * Add `Cache-Control: public, s-maxage=15, stale-while-revalidate=60` on `/api/v1/guilds/ranking`, `/api/v1/ladder`, `/api/v1/tournament/list`, `/api/v1/castle/maps` (10,000 concurrent players = 1 origin hit / 15s).
+   * Store immutable `PTFR` replays in R2 + CDN instead of PostgreSQL/Redis.
 
 ---
 
-## Part 3 — Verified Clean Areas (No Action Needed)
+### 3.2 API, Network, Loading Screen & Worker Reliability
 
-* **Client Security (`assets/*.js`, `combat-unity/*.js`):** Zero `postMessage("*")` wildcards (all origin-checked), zero `eval()`/`new Function()` calls, zero exposed source maps or credentials (`rea audit-release-exposure`: `exposed: 0`), and all 3 `innerHTML` occurrences (`killboard`, `shop-cover`, `store`) were verified safe (no untrusted user-input XSS sink).
-* **Preload & Realtime Architecture:** `assets/preload-BlE3ACQg.js` (`priority: "low"`, 4-way concurrency, `503 Retry-After` + jitter, `x-pts-blocks` CDN fallback) and WebSocket/SSE usage (`castle`, `fight-chat`) are well-engineered.
-* **Replay Architecture:** Using compressed `PTFR` combat replays + client-side WASM (`pts_web`) keeps real-time game server CPU costs low; cost optimization should focus on static egress and API caching.
+1. **`assets/api-DHAgaukm.js` — Missing Timeout (In-Flight Deadlock), Double Full-Cache Wipe & `429` Retry:**
+   * `d()` calls `fetch()` with **no `AbortController` timeout** → a stalled mobile GET locks `i = new Map` (in-flight dedup) and permanently deadlocks every subsequent caller to that endpoint.
+   * Every `POST`/`PUT`/`DELETE` (except `/presence|poll|peek|board`) calls `l()` **twice** (before & after `fetch`), wiping all 40 cached GET endpoints (`a.clear()`) and `/api/v1/enchant` (`s = null`) → cuts API/DB read load by **40–60%** if replaced with prefix/tag-based selective invalidation.
+   * `429` parses `Retry-After` (`retryAfterMs`) but throws immediately instead of bounded automatic retry/backoff.
+2. **`assets/client-BtV3oS5Q.js` — WASM Simulation Worker Startup Race Condition:**
+   * `call()` posts messages and stores promises in `this.pending` before `this.ready` resolves. If Worker boot fails (`!n` branch in `e.onerror`), it switches to `this.local` without rejecting or replaying `this.pending` → permanent silent UI hang.
+3. **Cold-Start Loading Screen Waterfall (`loading-waterfall.json`, `combat-D7Y1XVFq.js`, `combat-unity-UvhiACX1.js`, `combat-unity/bridge.js`, `combat-unity/index.html`):**
+   * **Measured localhost timeline:** `0–0.46s` blank `#0b0907` screen (`load-t1s.png`) → `0.53–1.11s` 136.72 MB transfer → `1.20–1.99s` Unity 6000.6 init + 47 shader warmup → **`1.99–10.16s` (8.17s dead gap)** where combat sits frozen at `0:00` (`load-t4s.png`, `load-t8s.png`).
+   * `weaponsProgress` (`bridge.js:1407`) sends `done` bytes without `total`, so users see no weapon-download progress.
+   * Recovery/retry UI (`We` component, `k = 45e3`) only appears after **45 seconds** (lower to ~20s + display explicit stage labels).
+   * `/favicon.ico` returns 404 on every load (add favicon or inline data URI).
+4. **Background 60s Polling (`fresh-page-BxGS-oKm.js`, `guild-challenge-C4PUvdy3.js`, `guild-season-Di8-sSdL.js`, `shell-J9TnhboQ.js`):**
+   * Pause `60s` (`6e4`) intervals when `document.hidden === true` to eliminate idle-tab server load.
+
+---
+
+### 3.3 Memory Lifecycle, OOM Crashes & Browser Compatibility (Safari / Firefox)
+
+1. **Zero `unityInstance.Quit()` & Missing Desktop `loseContext()` (`assets/fresh-page-BxGS-oKm.js`, `assets/combat-unity-UvhiACX1.js`):**
+   * Zero `unityInstance.Quit()` calls across the entire codebase.
+   * `fresh-page-BxGS-oKm.js` (`s(e)`) only calls `WEBGL_lose_context` when `mobile === true` (`if (n)`). Desktop iframe teardown simply calls `e.remove()`, leaving **546 MB WASM heap + WebGL2 context** dangling until GC (risking Chromium's 16-context limit and OOM across matches/Hub/Castle).
+2. **Blob URL Leak (`assets/guild-kit-D5z9maW1.js`):**
+   * Calls `URL.createObjectURL(...)` with zero `URL.revokeObjectURL(...)` calls.
+3. **`navigator.deviceMemory ?? 8` Misclassification (`assets/combat-unity-UvhiACX1.js`):**
+   * Safari and Firefox do not support `navigator.deviceMemory` (`undefined`). Defaulting to `8` makes 4 GB RAM iPads/Firefox devices look like 8 GB machines and triggers `readyCombatEarly` preloading. Change fallback to `?? 4`.
+4. **Safari `.ogg` Audio Failure (`assets/audio/*.ogg` — 66 files, 7.97 MB):**
+   * 100% `.ogg` only; iOS/macOS Safari fails silently on both `<audio>` music and `decodeAudioData`. Ship `.m4a` (AAC) companions.
+5. **Safari API Guards:**
+   * `maj.js` safely guards `ArrayBuffer.prototype.transfer?.(0)` (good), but verify `requestIdleCallback` fallback for older Safari versions.
+
+---
+
+### 3.4 Unity Engine, Graphics, Map Geometry & REA/IL2CPP Discoveries *(Requires Unity Source)*
+
+1. **WASM CPU Bottleneck (83.4% Active CPU):**
+   * `wasm-function[31860]` (**14.8%**), `wasm-function[39705]` (**3.9%**), **357–1,600 draw calls/frame**, **716–5,500 `vertexAttribPointer`/frame**, **3.62 MB/frame `bufferSubData`**.
+   * **Fix:** Enable **SRP Batcher + GPU Instancing + `sharedMaterial`**; implement **Animation Culling** (`Cull Completely`, `updateWhenOffscreen = false`), **Animation LOD** (30 Hz distant characters), zero-allocation pose matrices, and **GPU Skinning**.
+2. **REA / IL2CPP v108 Discovery — Hidden Post-Process Passes:**
+   * Extracted from `global-metadata.dat` (`SmallScale.Game.dll`): **4-pass frosted glass HUD blur (`HudGlass A/B`, `HUD verre : flou 1/2/3/réduction`)** + **multi-pass Bloom pyramid (`BloomSetup → Prefilter → Downsample → Upsample`, `GlowFx`)** driving **34.5 `bindFramebuffer` calls/frame**.
+   * Also found **3 Unity UI modules** (`UnityEngine.UI.dll`, `UIElementsModule.dll`, `IMGUIModule.dll`) compiled into the same WebGL build.
+   * **Fix:** Reduce/disable `HudGlass` blur on medium/low/mobile tiers; consolidate to a single UI system.
+3. **Unchunked 7.82M-Triangle Maps (8×8 Spatial Culling + Isolated RTX 3060 Benchmark):**
+   * Isolated close-camera GPU time dropped **0.640 ms → 0.136 ms (-78.8%)**, triangles **7,821,264 → 786,836 (-89.9%)**, draw calls **93 → 44 (-52.7%)**, 0 pixel diff across 98 checks:
+     * `Marais`: 7,821,264 → 1,407,001 (**-82%**)
+     * `Forêt`: 4,311,222 → 850,424 (**-80%**)
+     * `Clap`: 3,995,223 → 778,471 (**-81%**)
+     * `Neutre`: 3,812,685 → 726,541 (**-81%**)
+     * `Désert`: 2,686,844 → 416,405 (**-85%**)
+   * **WebGL 2 vs WebGPU (Isolated RTX 3060):** Close `0.154 vs 0.153 ms`, Mid `0.814 vs 0.819 ms`, Far `1.760 vs 1.769 ms` → recommend dual backend (WebGL 2 default + opt-in WebGPU).
+4. **Unity Asset & VRAM Bloat:**
+   * **184.34 MB** duplicate Unity objects; **2,563 animation clips (221.93 MB)**; **22.37 MB** single uncompressed 2048×2048 color palette texture (**5.59 MB** in mipmaps); **113.98 MB DXT** combat textures decompressing to **~495.59 MB RGBA8** on mobile GPUs without S3TC (ship **ASTC** mobile builds).
+   * Expand `ShaderVariantCollection` warmup to eliminate remaining **78 ms** mid-combat `getProgramParameter` shader-compile spikes.
+   * **Do NOT waste time on (unsupported in Single-Threaded WebGL 2):** GPU Resident Drawer, Multi-Threaded Jobs/Burst/DOTS, live UDP Snapshot Interpolation.
+
+---
+
+### 3.5 UI / UX, VFX, SFX & Mobile vs Desktop Bugs (Live Screenshot Evidence)
+
+1. **Combat HUD Contrast & Overlap (`1600×900`, `1280×720`, `844×390`):**
+   * **Low-contrast white text on snow terrain:** Player names (`PASCALLADALLE`, `KOOKYE`, `FREEZUX`, `FERHAT`, `FILSLUNE`, `DONFABINO`, `PWALANE`) and event banners (`"8 % CANDA KURTARILDI"`, `"7 OYUNCU YAKALANDI"`) lack dark outlines/scrims; subtext (`"JUMPLEBOW tarafından"`) disappears into bright white AoE blasts.
+   * **Dense clash overlap:** Nameplates, health bars, and crown icons stack directly on top of each other (`KHEYNOR`, `KARMAKAYROS`, `HOLYBUDDY`, `XYLOS99`, `DRAGBURN`).
+   * **Side roster panels:** 20+20 roster panels cover **~35%** of viewport width, hiding flank players (`SOFTFLY`, `FREEZUX`, `PWALANE`, `BEHEMOTH`, `SNACKBAIZ`, `EGZAKT`); leader badge is shown on right panel (`AROBASS`) but missing on left panel despite `JUMPLEBOW` wearing a gold crown in the arena.
+   * **Unlabeled `0` counter** beneath top `20 | 0:13 | 20` scoreboard.
+   * **Desktop keyboard bar UX:** `J Günlük | N İsimler | B Can barları | K Skor | G Gruplar | M Anlar | V Geniş görünüm | F Takip et` uses French/English key letters mismatched with Turkish labels; dim `V` & `F` states are ambiguous (disabled vs toggled off).
+   * **Hardcoded C# literal `"{0} %"`** produces French spacing (`"8 % CANDA KURTARILDI"` → should be `"%8 CANDA KURTARILDI"`). Overlong Turkish strings: `v3.web.gpuOffShort` (91 chars), `RAPIERSTAB` (336 chars).
+2. **Mobile-Specific HUD & Control Bugs (`844×390` `mob-diag.png`, `assets/phone-combat-Cq2bC68m.js`):**
+   * Desktop keyboard shortcut bar (~16 px tall) is still rendered on mobile.
+   * Roster collapse tabs (`<` / `>`) are ~12 px wide (far below 44×44 px touch minimum); long names truncate (`PASCALLADAL...`).
+   * `phone-combat-Cq2bC68m.js` dispatches synthetic untrusted `KeyboardEvent`s (100 ms `keyup`) instead of `postMessage` and lacks active/inactive toggle states.
+3. **VFX Overdraw (`assets/vfx-qIbwofx7.json`):**
+   * 53 spells, 67 effects, 70 packs, 4 WebP atlases; heaviest spells stack **10–14 layers** (`fallen`: 14, `sancti`/`exalted`/`damnation`: 13, `ga`/`infernal`/`brim`: 11, `golem`: 10) → 50–80 stacked transparent layers + additive white-out hiding AoE borders on light maps. Separate dark-rimmed gameplay telegraph rings from cosmetic VFX budget.
+4. **SFX Remaining Items (`combat-unity/bridge.js`, `assets/audio-6T16DHL6.js`):**
+   * Unity submits **644 audio clips in a single frame** (throttled to 6 decoders / 2 on `memoryRetry`), delaying early-combat SFX.
+   * `lastPlayed` Map in `audio-6T16DHL6.js` grows unbounded.
+5. **Character Preview Over-Rendering (`creator-stage`, `draft-stage`, `viewer`, `preview`):**
+   * Renders at **144 Hz** for **30 FPS** character animations when camera is idle → throttle to 30 FPS unless orbiting.
+6. **CSS Polish (101 files):**
+   * **69 of 101 CSS files** use `:hover` without `@media (hover: hover)` (sticky hover on touchscreens).
+   * Only **19 of 101 CSS files** respect `prefers-reduced-motion` (continuous `drop-shadow`/`box-shadow`/`brightness` keyframes in `card`, `castle`, `draft-plateau`, `packs`, `reveal`).
+   * `draft-plateau-C5T-2oSF.css` and `heraldic-select-Cbdcnx7d.css` both hardcode `z-index: 9999`.
+7. **Missing Client Crash & Performance Telemetry (Observability):**
+   * No Sentry/crash reporting for `OOM`, `webglcontextlost`, `45s/75s` loading timeouts, or `150ms+` spikes → add lightweight `navigator.sendBeacon` beacons.
+
+---
+
+## 4. Verified Clean Areas (Zero False Positives)
+
+* **Client Security:** Zero `postMessage("*")` wildcards (all origin-checked), zero `eval()`/`new Function()`, `rea audit-release-exposure` reported **0 exposures** (no leaked source maps or credentials), and all 3 `innerHTML` hits (`killboard-BZbub_Dk.js`, `shop-cover-BTTvc59Q.js`, `store-CYeh4euq.js`) were individually verified safe (**no XSS**).
+* **Preload & Realtime Transport:** `assets/preload-BlE3ACQg.js` (`priority: "low"`, 4-way concurrency, `503 Retry-After` + jitter, `x-pts-blocks` CDN fallback), WebSocket/SSE (`castle-D2cXcK5_.js`, `fight-chat-DuAMF9nr.js`), and `PTFR` replay + client WASM (`pts_web`) architecture are solidly engineered.
+* **UI Image Formats:** `assets/ui/` already uses 1,963 `.webp` + 24 `.svg` (no giant uncompressed PNGs).
